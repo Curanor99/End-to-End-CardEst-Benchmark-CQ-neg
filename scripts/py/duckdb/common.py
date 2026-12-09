@@ -2,7 +2,6 @@ import csv
 import json
 import random
 import statistics
-import time
 
 from collections import defaultdict
 from datetime import datetime
@@ -87,15 +86,16 @@ def execute_query(connection, query):
     connection.execute(query).fetchall()
     profile = json.loads(connection.get_profiling_information())
 
-    parser_ms = profile.get("parser", {}).get("total_time", 0) * 1000
+    planner_binding_ms = profile.get("planner", {}).get("binding_time", 0) * 1000
     planner_ms = profile.get("planner", {}).get("total_time", 0) * 1000
     optimizer_ms = profile.get("optimizer", {}).get("total_time", 0) * 1000
     physical_planner_ms = (
             profile.get("physical_planner", {}).get("total_time", 0) * 1000
     )
 
+    # approximation according to documentation. cannot be sure if they are really equivalent to PostgreSQL
     planning_ms = (
-            parser_ms
+            planner_binding_ms
             + planner_ms
             + optimizer_ms
             + physical_planner_ms
