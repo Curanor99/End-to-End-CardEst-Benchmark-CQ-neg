@@ -444,8 +444,8 @@ def main():
     queries = read_queries()
     totals = defaultdict(int)
 
-    with open(OUTPUT_FILE, "w") as out:
-        out.write("query_id,unit,kind,nest-set width,beta-acyclic,signed-acyclic\n")
+    with open(OUTPUT_FILE, "w") as output_file:
+        output_file.write("query_id,unit,kind,nest-set width,beta-acyclic,signed-acyclic\n")
         for query_id, sql in queries.items():
             results = []
             try:
@@ -457,18 +457,18 @@ def main():
                         res = analyze_unit(root, schema)
                         res["kind"] = unit_label(root)
                         results.append(res)
-                        out.write(f"{query_id},{len(results)},{res['kind']},"
+                        output_file.write(f"{query_id},{len(results)},{res['kind']},"
                                   f"{res['width']},{res['beta']},{res['signed']}\n")
             except ValueError as e:
                 print(f"{query_id}: FAILED: {e}")
-                out.write(f"{query_id},ALL,error,,,\n")
+                output_file.write(f"{query_id},ALL,error,,,\n")
                 totals["failed"] += 1
                 continue
 
             width = max(r["width"] for r in results)
             beta = all(r["beta"] for r in results)
             signed = all(r["signed"] for r in results)
-            out.write(f"{query_id},ALL,summary,{width},{beta},{signed}\n")
+            output_file.write(f"{query_id},ALL,summary,{width},{beta},{signed}\n")
 
             totals["queries"] += 1
             totals["units"] += len(results)
