@@ -1,85 +1,93 @@
+
 import csv
 import statistics
+from collections import defaultdict
 from pathlib import Path
 
-MEASUREMENTS_FOR_RUNS = Path("benchmark_results/duckdb/added_negation/duckdb_runs_20261211_093128.csv")
+MEASUREMENTS_FILE = Path("benchmark_results/postgres/added_negation/postgres_runs_20261122_102926.csv")
 
+METRICS = ("planning_ms", "execution_ms", "server_total_ms")
 
-def mean(values):
-    return statistics.mean(values) if values else None
+measurements = defaultdict(lambda: defaultdict(list))
+errors_for_queries = defaultdict(int)
+total_runs_for_queries = defaultdict(int)
 
-
-def median(values):
-    return statistics.median(values) if values else None
-
-
-def stddev(values):
-    return statistics.stdev(values) if len(values) >= 2 else 0.0
-
-errors_for_queries = {}
-
-planning_time_by_number_negated_atoms = {}
-execution_time_by_number_negated_atoms = {}
-total_time_by_number_negated_atoms = {}
-
-with open(MEASUREMENTS_FOR_RUNS, "r") as measurements_file:
-    reader = csv.DictReader(measurements_file)
+with MEASUREMENTS_FILE.open(newline="") as file:
+    reader = csv.DictReader(file)
 
     for row in reader:
-        query_id = row["query_id"]
+        query_id = row["query_id"].strip()
+        total_runs_for_queries[query_id] += 1
 
-        if row["error"] != "":
-            if query_id not in errors_for_queries:
-                errors_for_queries[query_id] = 1
-            else:
-                errors_for_queries[query_id] += 1
-
+        if row["error"].strip():
+            errors_for_queries[query_id] += 1
             continue
 
-        planning = float(row["planning_ms"])
-        execution = float(row["execution_ms"])
-        total = float(row["server_total_ms"])
+        for metric in METRICS:
+            measurements[query_id][metric].append(float(row[metric]))
 
-        query_id, num_atoms = query_id.split(".")
 
-        num_atoms = int(num_atoms)
+per_query = {}
 
-        if num_atoms not in planning_time_by_number_negated_atoms:
-            planning_time_by_number_negated_atoms[num_atoms] = [planning]
-        else:
-            planning_time_by_number_negated_atoms[num_atoms].append(planning)
+for query_id, metric_values in measurements.items():
+    per_query[query_id] = {
+        metric: statistics.median(values)
+        for metric, values in metric_values.items()
+        if values
+    }
 
-        if num_atoms not in execution_time_by_number_negated_atoms:
-            execution_time_by_number_negated_atoms[num_atoms] = [execution]
-        else:
-            execution_time_by_number_negated_atoms[num_atoms].append(execution)
 
-        if num_atoms not in total_time_by_number_negated_atoms:
-            total_time_by_number_negated_atoms[num_atoms] = [total]
-        else:
-            total_time_by_number_negated_atoms[num_atoms].append(total)
+grouped = defaultdict(lambda: defaultdict(list))
 
-print(errors_for_queries)
+for query_id, metric_values in per_query.items():
+    _, atom_count = query_id.rsplit(".", 1)
+    atom_count = int(atom_count)
 
-atoms_keys = sorted(planning_time_by_number_negated_atoms.keys())
+    for metric, value in metric_values.items():
+        grouped[atom_count][metric].append(value)
 
-print(atoms_keys)
 
-print("\nPLANNING\n")
-for num_atoms in atoms_keys:
-    mean_for_atoms = median(planning_time_by_number_negated_atoms[num_atoms])
-    stddev_for_atoms = stddev(planning_time_by_number_negated_atoms[num_atoms])
-    print(f"({num_atoms}, {mean_for_atoms})")
+def get_quantiles(values):
+    if len(values) < 2:
+        value = values[0]
+        return value, value, value
 
-print("\nEXECUTION\n")
-for num_atoms in atoms_keys:
-    mean_for_atoms = median(execution_time_by_number_negated_atoms[num_atoms])
-    stddev_for_atoms = stddev(execution_time_by_number_negated_atoms[num_atoms])
-    print(f"({num_atoms}, {mean_for_atoms})")
+    q25, q75 = statistics.quantiles(
+        values, n=4, method="inclusive"
+    )[0], statistics.quantiles(
+        values, n=4, method="inclusive"
+    )[2]
 
-print("\nTOTAL\n")
-for num_atoms in atoms_keys:
-    mean_for_atoms = median(total_time_by_number_negated_atoms[num_atoms])
-    stddev_for_atoms = stddev(total_time_by_number_negated_atoms[num_atoms])
-    print(f"({num_atoms}, {mean_for_atoms})")
+    return q25, statistics.median(values), q75
 
+
+def print_coordinates(metric):
+    for atom_count in sorted(grouped):
+        values = grouped[atom_count][metric]
+        q25, median, q75 = get_quantiles(values)
+
+        lower_error = median - q25
+        upper_error = q75 - median
+
+        print(
+            f"({atom_count}, {median:.6f}) "
+            f"+= (0, {upper_error:.6f}) "
+            f"-= (0, {lower_error:.6f})"
+        )
+
+
+print("FAILED EXECUTIONS")
+for query_id in sorted(errors_for_queries):
+    print(
+        f"{query_id}: {errors_for_queries[query_id]} "
+        f"failed out of {total_runs_for_queries[query_id]} runs"
+    )
+
+
+for metric, heading in (
+        ("planning_ms", "PLANNING"),
+        ("execution_ms", "EXECUTION"),
+        ("server_total_ms", "TOTAL"),
+):
+    print(f"\n{heading}\n")
+    print_coordinates(metric)
